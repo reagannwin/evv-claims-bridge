@@ -1,0 +1,21 @@
+# Go
+/api/bin/
+*.test
+coverage.out
+
+# Node / Angular
+node_modules/
+/web/dist/
+/web/.angular/
+/web/coverage/
+/web/out-tsc/
+
+# Local config
+.env
+.env.local
+
+# Editors / OS
+.DS_Store
+.idea/
+.vscode/
+*.swp

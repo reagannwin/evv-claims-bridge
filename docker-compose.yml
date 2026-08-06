@@ -1,0 +1,72 @@
+name: evv-claims-bridge
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-evv}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-evv}
+      POSTGRES_DB: ${POSTGRES_DB:-evv}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-evv} -d ${POSTGRES_DB:-evv}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    # No persistence: everything in Redis here is a cache or a 24h idempotency
+    # record. Losing it costs a slow request, never a wrong answer.
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # Deterministic synthetic FHIR data. This is the default upstream so the demo
+  # works offline, reproducibly, and with no possibility of real patient data.
+  fixtures:
+    build:
+      context: ./api
+    entrypoint: ["/usr/local/bin/fixtureserver"]
+    command: ["-addr", ":8081", "-patients", "40"]
+    ports:
+      - "8081:8081"
+
+  api:
+    build:
+      context: ./api
+      args:
+        VERSION: ${VERSION:-dev}
+    environment:
+      EVV_ADDR: ":8080"
+      EVV_DATABASE_URL: postgres://${POSTGRES_USER:-evv}:${POSTGRES_PASSWORD:-evv}@postgres:5432/${POSTGRES_DB:-evv}?sslmode=disable
+      EVV_REDIS_ADDR: redis:6379
+      EVV_FHIR_BASE_URL: ${EVV_FHIR_BASE_URL:-http://fixtures:8081/baseR4}
+      EVV_FHIR_MAX_PAGES: ${EVV_FHIR_MAX_PAGES:-20}
+      EVV_CORS_ORIGINS: ${EVV_CORS_ORIGINS:-http://localhost:4200}
+      EVV_LOG_LEVEL: ${EVV_LOG_LEVEL:-info}
+    ports:
+      - "8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      fixtures:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/server", "-version"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+volumes:
+  pgdata:

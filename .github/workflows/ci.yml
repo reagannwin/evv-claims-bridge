@@ -1,0 +1,215 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  api:
+    name: Go API
+    runs-on: ubuntu-latest
+
+    # Service containers rather than testcontainers: the integration tests need
+    # a real PostgreSQL and Redis, and this gets them without a Docker-in-Docker
+    # dependency inside the test process. The same TEST_* variables let the
+    # suite run against a local database on a developer machine.
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: evv_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+          cache-dependency-path: api/go.sum
+
+      - name: Verify formatting
+        working-directory: api
+        run: |
+          out=$(gofmt -l .)
+          if [ -n "$out" ]; then
+            echo "::error::these files are not gofmt-formatted:"
+            echo "$out"
+            exit 1
+          fi
+
+      - name: Vet
+        working-directory: api
+        run: go vet ./...
+
+      - name: Build
+        working-directory: api
+        run: go build ./...
+
+      - name: Test (unit + integration + race)
+        working-directory: api
+        env:
+          TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/evv_test?sslmode=disable
+          TEST_REDIS_ADDR: localhost:6379
+        run: go test ./... -count=1 -race -coverprofile=coverage.out
+
+      - name: Coverage summary
+        working-directory: api
+        run: go tool cover -func=coverage.out | tail -1 >> "$GITHUB_STEP_SUMMARY"
+
+  web:
+    name: Angular front end
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install
+        working-directory: web
+        run: npm ci
+
+      - name: Unit tests
+        working-directory: web
+        run: npm run test:ci
+
+      - name: Production build
+        working-directory: web
+        run: npm run build
+
+  # A green unit-test suite says the pieces work. This says the pieces work
+  # together: real Postgres, real Redis, a real HTTP server, and a real (if
+  # synthetic) FHIR upstream, driven exactly as a user would drive it.
+  smoke:
+    name: End-to-end smoke
+    runs-on: ubuntu-latest
+    needs: [api]
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: evv_smoke
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+          cache-dependency-path: api/go.sum
+
+      - name: Build binaries
+        working-directory: api
+        run: |
+          go build -o /tmp/server ./cmd/server
+          go build -o /tmp/fixtureserver ./cmd/fixtureserver
+
+      - name: Start fixture FHIR server and API
+        env:
+          EVV_DATABASE_URL: postgres://postgres:postgres@localhost:5432/evv_smoke?sslmode=disable
+          EVV_REDIS_ADDR: localhost:6379
+          EVV_FHIR_BASE_URL: http://127.0.0.1:8081/baseR4
+          EVV_FHIR_MAX_PAGES: "20"
+          EVV_LOG_LEVEL: warn
+        run: |
+          /tmp/fixtureserver -addr :8081 -patients 40 &
+          /tmp/server &
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:8080/readyz > /dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://localhost:8080/readyz
+
+      - name: Ingest, then assert the pipeline produced real numbers
+        run: |
+          set -euo pipefail
+          curl -fsS -X POST http://localhost:8080/api/v1/ingest \
+            -H 'Idempotency-Key: ci-smoke-1' -d '{}' > /tmp/ingest.json
+          python3 - <<'PY'
+          import json, urllib.request
+
+          ingest = json.load(open('/tmp/ingest.json'))
+          assert ingest['resourcesUpserted'] > 100, ingest
+
+          stats = json.load(urllib.request.urlopen('http://localhost:8080/api/v1/stats'))
+          assert stats['totalClaims'] > 0, stats
+          assert stats['totalDenied'] > 0, stats
+          # The regression that motivated this step: reason-level amounts
+          # silently collapsing to zero while claim-level totals looked fine.
+          assert stats['recoverableDenied'] > 0, stats
+          assert sum(c['deniedAmount'] for c in stats['byCategory']) > 0, stats
+
+          wl = json.load(urllib.request.urlopen('http://localhost:8080/api/v1/worklist?limit=5'))
+          assert wl['items'], wl
+          top = wl['items'][0]
+          assert top['reasons'], top
+          assert any(r['amount'] > 0 for r in top['reasons']), top
+          assert all(r['suggestedAction'] for r in top['reasons']), top
+          print('smoke OK:', stats['totalClaims'], 'claims,', stats['deniedClaims'], 'denied')
+          PY
+
+      - name: Assert idempotency replays instead of re-running
+        run: |
+          set -euo pipefail
+          code=$(curl -sS -o /tmp/replay.json -w '%{http_code}' -D /tmp/replay.headers \
+            -X POST http://localhost:8080/api/v1/ingest -H 'Idempotency-Key: ci-smoke-1' -d '{}')
+          test "$code" = "200"
+          grep -qi 'Idempotent-Replay: true' /tmp/replay.headers
+
+          # Same key, different body: replaying the stored response would be
+          # silently wrong, so this must be rejected.
+          code=$(curl -sS -o /dev/null -w '%{http_code}' \
+            -X POST http://localhost:8080/api/v1/ingest -H 'Idempotency-Key: ci-smoke-1' -d '{"limit":5}')
+          test "$code" = "422"
+
+      - name: Assert error responses stay bounded and routed
+        run: |
+          set -euo pipefail
+          test "$(curl -sS -o /dev/null -w '%{http_code}' -X DELETE http://localhost:8080/api/v1/worklist)" = "405"
+          test "$(curl -sS -o /dev/null -w '%{http_code}' http://localhost:8080/api/v1/nope)" = "404"
+          curl -sS http://localhost:8080/api/v1/nope | grep -q '"error":"not_found"'
+          test "$(curl -sS -o /dev/null -w '%{http_code}' 'http://localhost:8080/api/v1/worklist?category=NONSENSE')" = "400"
