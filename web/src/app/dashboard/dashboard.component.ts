@@ -34,86 +34,88 @@ import { Stats } from '../core/models';
       <p class="state">Loading…</p>
     } @else if (error()) {
       <p class="state state--error">{{ error() }}</p>
-    } @else if (stats(); as s) {
-      <section class="tiles">
-        <div class="card">
-          <div class="tile__label">Billed</div>
-          <div class="tile__value">{{ s.totalBilled | currency: 'USD' }}</div>
-          <div class="tile__note">{{ s.totalClaims }} claims adjudicated</div>
-        </div>
-
-        <div class="card">
-          <div class="tile__label">Paid</div>
-          <div class="tile__value">{{ s.totalPaid | currency: 'USD' }}</div>
-          <div class="tile__note">{{ collectionRate() }}% of billed</div>
-        </div>
-
-        <div class="card">
-          <div class="tile__label">Denied</div>
-          <div class="tile__value">{{ s.totalDenied | currency: 'USD' }}</div>
-          <div class="tile__note">{{ s.deniedClaims }} claims with an adjustment</div>
-        </div>
-
-        <div class="card">
-          <div class="tile__label">Recoverable</div>
-          <div class="tile__value">{{ s.recoverableDenied | currency: 'USD' }}</div>
-          <div class="tile__note">
-            {{ recoverableShare() }}% of denied dollars have an action someone can take
+    } @else {
+      @if (stats(); as s) {
+        <section class="tiles">
+          <div class="card">
+            <div class="tile__label">Billed</div>
+            <div class="tile__value">{{ s.totalBilled | currency: 'USD' }}</div>
+            <div class="tile__note">{{ s.totalClaims }} claims adjudicated</div>
           </div>
-        </div>
 
-        <div class="card">
-          <div class="tile__label">Visits missing times</div>
-          <div class="tile__value">{{ s.visitsMissingVerifiedTimes }}</div>
-          <div class="tile__note">
-            No clock-in/clock-out pair — the usual upstream cause of a CARC 16
+          <div class="card">
+            <div class="tile__label">Paid</div>
+            <div class="tile__value">{{ s.totalPaid | currency: 'USD' }}</div>
+            <div class="tile__note">{{ collectionRate() }}% of billed</div>
           </div>
-        </div>
-      </section>
 
-      <section class="card">
-        <h2>Where the denied dollars are</h2>
-        @if (s.byCategory.length === 0) {
-          <p class="muted">Nothing denied yet. Run an ingest to pull claims.</p>
-        } @else {
-          <table>
-            <thead>
-              <tr>
-                <th>Category</th>
-                <th class="num">Claims</th>
-                <th class="num">Denied</th>
-                <th class="num">Recoverable</th>
-                <th>Share of denied</th>
-                <th></th>
-              </tr>
-            </thead>
-            <tbody>
-              @for (c of s.byCategory; track c.category) {
+          <div class="card">
+            <div class="tile__label">Denied</div>
+            <div class="tile__value">{{ s.totalDenied | currency: 'USD' }}</div>
+            <div class="tile__note">{{ s.deniedClaims }} claims with an adjustment</div>
+          </div>
+
+          <div class="card">
+            <div class="tile__label">Recoverable</div>
+            <div class="tile__value">{{ s.recoverableDenied | currency: 'USD' }}</div>
+            <div class="tile__note">
+              {{ recoverableShare() }}% of denied dollars have an action someone can take
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="tile__label">Visits missing times</div>
+            <div class="tile__value">{{ s.visitsMissingVerifiedTimes }}</div>
+            <div class="tile__note">
+              No clock-in/clock-out pair — the usual upstream cause of a CARC 16
+            </div>
+          </div>
+        </section>
+
+        <section class="card">
+          <h2>Where the denied dollars are</h2>
+          @if (s.byCategory.length === 0) {
+            <p class="muted">Nothing denied yet. Run an ingest to pull claims.</p>
+          } @else {
+            <table>
+              <thead>
                 <tr>
-                  <td>{{ c.label }}</td>
-                  <td class="num">{{ c.claimCount }}</td>
-                  <td class="num">{{ c.deniedAmount | currency: 'USD' }}</td>
-                  <td class="num">
-                    @if (c.recoverableAmount > 0) {
-                      {{ c.recoverableAmount | currency: 'USD' }}
-                    } @else {
-                      <span class="muted">—</span>
-                    }
-                  </td>
-                  <td style="min-width:140px">
-                    <div class="meter" [attr.aria-label]="share(c.deniedAmount) + '% of denied dollars'">
-                      <div class="meter__fill" [style.width.%]="share(c.deniedAmount)"></div>
-                    </div>
-                  </td>
-                  <td>
-                    <a [routerLink]="['/worklist']" [queryParams]="{ category: c.category }">Work these</a>
-                  </td>
+                  <th>Category</th>
+                  <th class="num">Claims</th>
+                  <th class="num">Denied</th>
+                  <th class="num">Recoverable</th>
+                  <th>Share of denied</th>
+                  <th></th>
                 </tr>
-              }
-            </tbody>
-          </table>
-        }
-      </section>
+              </thead>
+              <tbody>
+                @for (c of s.byCategory; track c.category) {
+                  <tr>
+                    <td>{{ c.label }}</td>
+                    <td class="num">{{ c.claimCount }}</td>
+                    <td class="num">{{ c.deniedAmount | currency: 'USD' }}</td>
+                    <td class="num">
+                      @if (c.recoverableAmount > 0) {
+                        {{ c.recoverableAmount | currency: 'USD' }}
+                      } @else {
+                        <span class="muted">—</span>
+                      }
+                    </td>
+                    <td style="min-width:140px">
+                      <div class="meter" [attr.aria-label]="share(c.deniedAmount) + '% of denied dollars'">
+                        <div class="meter__fill" [style.width.%]="share(c.deniedAmount)"></div>
+                      </div>
+                    </td>
+                    <td>
+                      <a [routerLink]="['/worklist']" [queryParams]="{ category: c.category }">Work these</a>
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          }
+        </section>
+      }
     }
   `,
 })

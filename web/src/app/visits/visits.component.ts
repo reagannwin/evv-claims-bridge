@@ -45,54 +45,56 @@ import { Page, Visit } from '../core/models';
       <p class="state">Loading…</p>
     } @else if (error()) {
       <p class="state state--error">{{ error() }}</p>
-    } @else if (page(); as p) {
-      @if (p.items.length === 0) {
-        <p class="state">No visits match.</p>
-      } @else {
-        <div class="card" style="padding:0; overflow:auto">
-          <table>
-            <thead>
-              <tr>
-                <th>Patient</th>
-                <th>Caregiver</th>
-                <th>Service</th>
-                <th>Source</th>
-                <th>Start</th>
-                <th>End</th>
-                <th class="num">Minutes</th>
-                <th>Verification</th>
-              </tr>
-            </thead>
-            <tbody>
-              @for (v of p.items; track v.id) {
+    } @else {
+      @if (page(); as p) {
+        @if (p.items.length === 0) {
+          <p class="state">No visits match.</p>
+        } @else {
+          <div class="card" style="padding:0; overflow:auto">
+            <table>
+              <thead>
                 <tr>
-                  <td>
-                    {{ v.patientName }}
-                    <div class="muted small">{{ v.fhirId }}</div>
-                  </td>
-                  <td>{{ v.practitionerName || '—' }}</td>
-                  <td>
-                    {{ v.serviceType || '—' }}
-                    @if (v.serviceCode) {
-                      <div class="muted small">{{ v.serviceCode }}</div>
-                    }
-                  </td>
-                  <td><span class="badge">{{ v.sourceResource }}</span></td>
-                  <td>{{ startOf(v) ? (startOf(v) | date: 'short') : '—' }}</td>
-                  <td>{{ endOf(v) ? (endOf(v) | date: 'short') : '—' }}</td>
-                  <td class="num">{{ v.durationMinutes ?? '—' }}</td>
-                  <td>
-                    @if (v.timesVerified) {
-                      <span class="badge badge--ok">Verified</span>
-                    } @else {
-                      <span class="badge badge--warn">Unverified</span>
-                    }
-                  </td>
+                  <th>Patient</th>
+                  <th>Caregiver</th>
+                  <th>Service</th>
+                  <th>Source</th>
+                  <th>Start</th>
+                  <th>End</th>
+                  <th class="num">Minutes</th>
+                  <th>Verification</th>
                 </tr>
-              }
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody>
+                @for (v of p.items; track v.id) {
+                  <tr>
+                    <td>
+                      {{ v.patientName }}
+                      <div class="muted small">{{ v.fhirId }}</div>
+                    </td>
+                    <td>{{ v.practitionerName || '—' }}</td>
+                    <td>
+                      {{ v.serviceType || '—' }}
+                      @if (v.serviceCode) {
+                        <div class="muted small">{{ v.serviceCode }}</div>
+                      }
+                    </td>
+                    <td><span class="badge">{{ v.sourceResource }}</span></td>
+                    <td>{{ startOf(v) ? (startOf(v) | date: 'short') : '—' }}</td>
+                    <td>{{ endOf(v) ? (endOf(v) | date: 'short') : '—' }}</td>
+                    <td class="num">{{ v.durationMinutes ?? '—' }}</td>
+                    <td>
+                      @if (v.timesVerified) {
+                        <span class="badge badge--ok">Verified</span>
+                      } @else {
+                        <span class="badge badge--warn">Unverified</span>
+                      }
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        }
       }
     }
   `,

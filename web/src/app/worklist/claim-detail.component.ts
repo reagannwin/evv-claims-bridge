@@ -21,105 +21,107 @@ import { WorklistItem } from '../core/models';
       <p class="state">Loading…</p>
     } @else if (error()) {
       <p class="state state--error">{{ error() }}</p>
-    } @else if (item(); as c) {
-      <div class="section-head">
-        <div>
-          <h1>{{ c.patientName }}</h1>
-          <p class="muted small">
-            Claim {{ c.claimFhirId }} · {{ c.payerName }}
-            @if (c.serviceDate) {
-              · service {{ c.serviceDate | date: 'mediumDate' }}
-            }
-          </p>
-        </div>
-      </div>
-
-      <section class="tiles">
-        <div class="card">
-          <div class="tile__label">Billed</div>
-          <div class="tile__value">{{ c.billedAmount | currency: 'USD' }}</div>
-        </div>
-        <div class="card">
-          <div class="tile__label">Paid</div>
-          <div class="tile__value">{{ c.paidAmount | currency: 'USD' }}</div>
-        </div>
-        <div class="card">
-          <div class="tile__label">Denied</div>
-          <div class="tile__value">{{ c.deniedAmount | currency: 'USD' }}</div>
-          <div class="tile__note">
-            @if (c.recoverable) {
-              <span class="badge badge--ok">Has a recoverable line</span>
-            } @else {
-              <span class="badge badge--danger">Nothing recoverable</span>
-            }
-          </div>
-        </div>
-        <div class="card">
-          <div class="tile__label">Underlying visit</div>
-          <div class="tile__value" style="font-size:1.05rem">
-            @if (c.visitVerified) {
-              <span class="badge badge--ok">Times verified</span>
-            } @else {
-              <span class="badge badge--warn">No clock-out</span>
-            }
-          </div>
-          <div class="tile__note">
-            {{ c.visitFhirId || 'No linked visit' }}
-            @if (c.visitDurationMinutes != null) {
-              · {{ c.visitDurationMinutes }} min
-            }
-          </div>
-        </div>
-      </section>
-
-      @if (c.disposition) {
-        <p class="muted small">Payer disposition: “{{ c.disposition }}”</p>
-      }
-
-      <section class="card">
-        <h2>Adjustment reasons</h2>
-        @if (c.reasons.length === 0) {
-          <p class="muted">
-            The payer returned no reason codes — the shortfall is the difference between billed
-            and paid. Check the remittance directly.
-          </p>
-        } @else {
-          <table>
-            <thead>
-              <tr>
-                <th>CARC</th>
-                <th>Reason</th>
-                <th>Category</th>
-                <th>Owner</th>
-                <th class="num">Amount</th>
-              </tr>
-            </thead>
-            <tbody>
-              @for (r of c.reasons; track r.carcCode + (r.rarcCode ?? '')) {
-                <tr>
-                  <td>
-                    <strong>{{ r.carcCode }}</strong>
-                    @if (r.rarcCode) {
-                      <div class="muted small">RARC {{ r.rarcCode }}</div>
-                    }
-                  </td>
-                  <td>
-                    {{ r.description }}
-                    <div class="muted small" style="margin-top:.25rem">{{ r.suggestedAction }}</div>
-                  </td>
-                  <td>
-                    <span class="badge" [class.badge--ok]="r.recoverable" [class.badge--danger]="!r.recoverable">
-                      {{ r.categoryLabel }}
-                    </span>
-                  </td>
-                  <td>{{ ownerLabel(r.owner) }}</td>
-                  <td class="num">{{ r.amount | currency: 'USD' }}</td>
-                </tr>
+    } @else {
+      @if (item(); as c) {
+        <div class="section-head">
+          <div>
+            <h1>{{ c.patientName }}</h1>
+            <p class="muted small">
+              Claim {{ c.claimFhirId }} · {{ c.payerName }}
+              @if (c.serviceDate) {
+                · service {{ c.serviceDate | date: 'mediumDate' }}
               }
-            </tbody>
-          </table>
+            </p>
+          </div>
+        </div>
+
+        <section class="tiles">
+          <div class="card">
+            <div class="tile__label">Billed</div>
+            <div class="tile__value">{{ c.billedAmount | currency: 'USD' }}</div>
+          </div>
+          <div class="card">
+            <div class="tile__label">Paid</div>
+            <div class="tile__value">{{ c.paidAmount | currency: 'USD' }}</div>
+          </div>
+          <div class="card">
+            <div class="tile__label">Denied</div>
+            <div class="tile__value">{{ c.deniedAmount | currency: 'USD' }}</div>
+            <div class="tile__note">
+              @if (c.recoverable) {
+                <span class="badge badge--ok">Has a recoverable line</span>
+              } @else {
+                <span class="badge badge--danger">Nothing recoverable</span>
+              }
+            </div>
+          </div>
+          <div class="card">
+            <div class="tile__label">Underlying visit</div>
+            <div class="tile__value" style="font-size:1.05rem">
+              @if (c.visitVerified) {
+                <span class="badge badge--ok">Times verified</span>
+              } @else {
+                <span class="badge badge--warn">No clock-out</span>
+              }
+            </div>
+            <div class="tile__note">
+              {{ c.visitFhirId || 'No linked visit' }}
+              @if (c.visitDurationMinutes != null) {
+                · {{ c.visitDurationMinutes }} min
+              }
+            </div>
+          </div>
+        </section>
+
+        @if (c.disposition) {
+          <p class="muted small">Payer disposition: “{{ c.disposition }}”</p>
         }
-      </section>
+
+        <section class="card">
+          <h2>Adjustment reasons</h2>
+          @if (c.reasons.length === 0) {
+            <p class="muted">
+              The payer returned no reason codes — the shortfall is the difference between billed
+              and paid. Check the remittance directly.
+            </p>
+          } @else {
+            <table>
+              <thead>
+                <tr>
+                  <th>CARC</th>
+                  <th>Reason</th>
+                  <th>Category</th>
+                  <th>Owner</th>
+                  <th class="num">Amount</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (r of c.reasons; track r.carcCode + (r.rarcCode ?? '')) {
+                  <tr>
+                    <td>
+                      <strong>{{ r.carcCode }}</strong>
+                      @if (r.rarcCode) {
+                        <div class="muted small">RARC {{ r.rarcCode }}</div>
+                      }
+                    </td>
+                    <td>
+                      {{ r.description }}
+                      <div class="muted small" style="margin-top:.25rem">{{ r.suggestedAction }}</div>
+                    </td>
+                    <td>
+                      <span class="badge" [class.badge--ok]="r.recoverable" [class.badge--danger]="!r.recoverable">
+                        {{ r.categoryLabel }}
+                      </span>
+                    </td>
+                    <td>{{ ownerLabel(r.owner) }}</td>
+                    <td class="num">{{ r.amount | currency: 'USD' }}</td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          }
+        </section>
+      }
     }
   `,
 })

@@ -75,69 +75,71 @@ import { DenialCategory, Page, WorklistItem, WorklistQuery } from '../core/model
       <p class="state">Loading…</p>
     } @else if (error()) {
       <p class="state state--error">{{ error() }}</p>
-    } @else if (page(); as p) {
-      @if (p.items.length === 0) {
-        <p class="state">No denied claims match these filters.</p>
-      } @else {
-        <div class="card" style="padding:0; overflow:auto">
-          <table>
-            <thead>
-              <tr>
-                <th>Patient</th>
-                <th>Payer</th>
-                <th>Service date</th>
-                <th class="num">Billed</th>
-                <th class="num">Denied</th>
-                <th>Primary reason</th>
-                <th>Visit</th>
-                <th></th>
-              </tr>
-            </thead>
-            <tbody>
-              @for (item of p.items; track item.claimId) {
+    } @else {
+      @if (page(); as p) {
+        @if (p.items.length === 0) {
+          <p class="state">No denied claims match these filters.</p>
+        } @else {
+          <div class="card" style="padding:0; overflow:auto">
+            <table>
+              <thead>
                 <tr>
-                  <td>
-                    {{ item.patientName }}
-                    <div class="muted small">{{ item.claimFhirId }}</div>
-                  </td>
-                  <td>{{ item.payerName }}</td>
-                  <td>{{ item.serviceDate ? (item.serviceDate | date: 'mediumDate') : '—' }}</td>
-                  <td class="num">{{ item.billedAmount | currency: 'USD' }}</td>
-                  <td class="num"><strong>{{ item.deniedAmount | currency: 'USD' }}</strong></td>
-                  <td>
-                    <span class="badge" [class.badge--danger]="!item.recoverable"
-                          [class.badge--ok]="item.recoverable">
-                      {{ item.reasons[0]?.categoryLabel ?? 'Other' }}
-                    </span>
-                    @if (item.reasons.length > 1) {
-                      <span class="muted small"> +{{ item.reasons.length - 1 }} more</span>
-                    }
-                  </td>
-                  <td>
-                    @if (item.visitVerified) {
-                      <span class="badge badge--ok">Verified</span>
-                    } @else {
-                      <span class="badge badge--warn" title="No clock-in/clock-out pair on the underlying visit">
-                        No times
-                      </span>
-                    }
-                  </td>
-                  <td><a [routerLink]="['/worklist', item.claimId]">Open</a></td>
+                  <th>Patient</th>
+                  <th>Payer</th>
+                  <th>Service date</th>
+                  <th class="num">Billed</th>
+                  <th class="num">Denied</th>
+                  <th>Primary reason</th>
+                  <th>Visit</th>
+                  <th></th>
                 </tr>
-              }
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody>
+                @for (item of p.items; track item.claimId) {
+                  <tr>
+                    <td>
+                      {{ item.patientName }}
+                      <div class="muted small">{{ item.claimFhirId }}</div>
+                    </td>
+                    <td>{{ item.payerName }}</td>
+                    <td>{{ item.serviceDate ? (item.serviceDate | date: 'mediumDate') : '—' }}</td>
+                    <td class="num">{{ item.billedAmount | currency: 'USD' }}</td>
+                    <td class="num"><strong>{{ item.deniedAmount | currency: 'USD' }}</strong></td>
+                    <td>
+                      <span class="badge" [class.badge--danger]="!item.recoverable"
+                            [class.badge--ok]="item.recoverable">
+                        {{ primaryLabel(item) }}
+                      </span>
+                      @if (item.reasons.length > 1) {
+                        <span class="muted small"> +{{ item.reasons.length - 1 }} more</span>
+                      }
+                    </td>
+                    <td>
+                      @if (item.visitVerified) {
+                        <span class="badge badge--ok">Verified</span>
+                      } @else {
+                        <span class="badge badge--warn" title="No clock-in/clock-out pair on the underlying visit">
+                          No times
+                        </span>
+                      }
+                    </td>
+                    <td><a [routerLink]="['/worklist', item.claimId]">Open</a></td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
 
-        <div class="pager">
-          <button type="button" class="btn" [disabled]="p.offset === 0" (click)="goToPage(-1)">Previous</button>
-          <span class="muted small">
-            {{ p.offset + 1 }}–{{ lastRowNumber(p) }} of {{ p.total }}
-          </span>
-          <button type="button" class="btn" [disabled]="p.offset + p.limit >= p.total" (click)="goToPage(1)">
-            Next
-          </button>
-        </div>
+          <div class="pager">
+            <button type="button" class="btn" [disabled]="p.offset === 0" (click)="goToPage(-1)">Previous</button>
+            <span class="muted small">
+              {{ p.offset + 1 }}–{{ lastRowNumber(p) }} of {{ p.total }}
+            </span>
+            <button type="button" class="btn" [disabled]="p.offset + p.limit >= p.total" (click)="goToPage(1)">
+              Next
+            </button>
+          </div>
+        }
       }
     }
   `,
@@ -216,6 +218,19 @@ export class WorklistComponent {
 
   lastRowNumber(p: Page<WorklistItem>): number {
     return Math.min(p.offset + p.limit, p.total);
+  }
+
+  /**
+   * The category shown in the "Primary reason" column.
+   *
+   * The API orders reasons by amount, so the first one carries the most money.
+   * A claim can be short-paid with no reason codes at all, though, so the
+   * lookup has to tolerate an empty array -- which is why this lives here
+   * rather than inline in the template, where the compiler reads `reasons[0]`
+   * as always defined and flags the guard as redundant (NG8107).
+   */
+  primaryLabel(item: WorklistItem): string {
+    return item.reasons[0]?.categoryLabel ?? 'Other';
   }
 
   private navigate(params: Record<string, unknown>): void {

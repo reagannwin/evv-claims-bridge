@@ -72,8 +72,13 @@ export class ApiService {
 /**
  * Builds HttpParams, dropping undefined, null and empty-string values so an
  * unset filter never reaches the API as `?payer=`.
+ *
+ * The parameter is `object` rather than `Record<string, unknown>` deliberately:
+ * TypeScript only synthesises an implicit index signature for type aliases, not
+ * for interfaces, so passing a `WorklistQuery` to a `Record` parameter fails to
+ * compile with "Index signature for type 'string' is missing".
  */
-function toParams(query: Record<string, unknown>): HttpParams {
+function toParams(query: object): HttpParams {
   let params = new HttpParams();
   for (const [key, value] of Object.entries(query)) {
     if (value === undefined || value === null || value === '') {

@@ -73,8 +73,16 @@ describe('ApiService', () => {
   });
 
   it('requests a single worklist item by claim id', () => {
-    service.getWorklistItem(42).subscribe();
-    http.expectOne('/api/v1/worklist/42').flush({ claimId: 42 });
+    let received: WorklistItem | undefined;
+    service.getWorklistItem(42).subscribe((c) => (received = c));
+
+    // expectOne throws on a mismatch, but jasmine does not count that as an
+    // expectation -- without these the spec reports "has no expectations".
+    const req = http.expectOne('/api/v1/worklist/42');
+    expect(req.request.method).toBe('GET');
+    req.flush({ claimId: 42 });
+
+    expect(received?.claimId).toBe(42);
   });
 
   it('passes visit filters through', () => {
