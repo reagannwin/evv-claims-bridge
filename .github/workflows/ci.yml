@@ -47,9 +47,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # go-version-file rather than a hardcoded "1.24": go.mod pins 1.24.7, and
+      # a floating major would silently resolve to an older patch and fail with
+      # "go.mod requires go >= 1.24.7". One source of truth for the toolchain.
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.24"
+          go-version-file: api/go.mod
           cache-dependency-path: api/go.sum
 
       - name: Verify formatting
@@ -87,15 +90,46 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # setup-node's built-in `cache: npm` is deliberately NOT used here: it
+      # hard-fails the job when cache-dependency-path matches no file, which is
+      # exactly the state a repo is in before its first `npm install` has been
+      # committed. Caching is worth having, but not at the cost of a red build
+      # that says nothing about the code.
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-          cache: npm
-          cache-dependency-path: web/package-lock.json
+
+      - name: Cache npm downloads
+        uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          # package.json always exists, so hashFiles always returns a key --
+          # with or without a lockfile present.
+          key: npm-${{ runner.os }}-${{ hashFiles('web/package-lock.json', 'web/package.json') }}
+          restore-keys: npm-${{ runner.os }}-
 
       - name: Install
         working-directory: web
-        run: npm ci
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            echo "::warning file=web/package.json::No package-lock.json is committed, so this run resolved dependencies fresh with 'npm install'. Commit web/package-lock.json to make CI reproducible."
+            npm install --no-audit --no-fund
+          fi
+
+      # karma-chrome-launcher needs CHROME_BIN. The runner image ships Chrome,
+      # but the exact binary name has changed across image generations, so
+      # resolve it rather than hardcoding a path.
+      - name: Locate Chrome
+        run: |
+          bin=$(command -v google-chrome || command -v google-chrome-stable || command -v chromium-browser || command -v chromium || true)
+          if [ -z "$bin" ]; then
+            echo "::error::No Chrome binary found on the runner; karma cannot start a browser."
+            exit 1
+          fi
+          echo "CHROME_BIN=$bin" >> "$GITHUB_ENV"
+          echo "Using $bin ($("$bin" --version))"
 
       - name: Unit tests
         working-directory: web
@@ -139,7 +173,7 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.24"
+          go-version-file: api/go.mod
           cache-dependency-path: api/go.sum
 
       - name: Build binaries
@@ -156,13 +190,21 @@ jobs:
           EVV_FHIR_MAX_PAGES: "20"
           EVV_LOG_LEVEL: warn
         run: |
-          /tmp/fixtureserver -addr :8081 -patients 40 &
-          /tmp/server &
+          # nohup + explicit redirection: a backgrounded process whose stdout is
+          # the step's pipe dies on SIGPIPE when the step's shell exits. Logging
+          # to files also means the "dump logs" step below has something to show
+          # when a later assertion fails.
+          nohup /tmp/fixtureserver -addr :8081 -patients 40 > /tmp/fixtures.log 2>&1 &
+          nohup /tmp/server > /tmp/server.log 2>&1 &
+
           for i in $(seq 1 30); do
             if curl -fsS http://localhost:8080/readyz > /dev/null; then break; fi
             sleep 1
           done
-          curl -fsS http://localhost:8080/readyz
+          if ! curl -fsS http://localhost:8080/readyz; then
+            echo "::error::API never became ready"
+            exit 1
+          fi
 
       - name: Ingest, then assert the pipeline produced real numbers
         run: |
@@ -213,3 +255,14 @@ jobs:
           test "$(curl -sS -o /dev/null -w '%{http_code}' http://localhost:8080/api/v1/nope)" = "404"
           curl -sS http://localhost:8080/api/v1/nope | grep -q '"error":"not_found"'
           test "$(curl -sS -o /dev/null -w '%{http_code}' 'http://localhost:8080/api/v1/worklist?category=NONSENSE')" = "400"
+
+      # Without this, a failed assertion above tells you the number was wrong
+      # but not why. With it, the server and upstream logs are right there in
+      # the run.
+      - name: Server logs
+        if: always()
+        run: |
+          echo "===== fixture server ====="
+          cat /tmp/fixtures.log 2>/dev/null || echo "(no log)"
+          echo "===== api server ====="
+          cat /tmp/server.log 2>/dev/null || echo "(no log)"
