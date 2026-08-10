@@ -1,0 +1,32 @@
+# Normalize line endings.
+#
+# Without this, a clone made on Windows with core.autocrlf=true can put CRLF
+# into the index. Most files survive that; these do not:
+#
+#   - the shell in .github/workflows runs on Linux, and a CRLF `run:` block
+#     fails with the famously unhelpful "$'\r': command not found"
+#   - GNU make treats a trailing CR as part of the recipe
+#   - Docker rejects a CRLF shebang in an entrypoint
+#   - gofmt -l reports every Go file as unformatted, so CI goes red on a
+#     diff no one can see
+#
+# `text=auto eol=lf` means: decide for yourself what is text, store it as LF,
+# and check it out as LF everywhere. Working copies stay LF on Windows too,
+# which is what every tool in this repo expects.
+* text=auto eol=lf
+
+# Files where a byte is a byte. Never transform these.
+*.png  binary
+*.jpg  binary
+*.jpeg binary
+*.gif  binary
+*.ico  binary
+*.pdf  binary
+*.zip  binary
+*.woff binary
+*.woff2 binary
+
+# Generated and vendored files: keep them out of diffs and language stats so
+# a 14k-line lockfile does not read as "this project is mostly JSON".
+web/package-lock.json linguist-generated=true -diff
+api/go.sum            linguist-generated=true -diff
