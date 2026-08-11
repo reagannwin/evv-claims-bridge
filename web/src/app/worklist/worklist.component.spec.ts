@@ -22,6 +22,8 @@ const item: WorklistItem = {
   primaryOwner: 'AGENCY',
   recoverable: true,
   visitVerified: false,
+  visitLinked: true,
+  submitterId: 'AGY-0001',
   visitFhirId: 'enc-0001',
   reasons: [
     {
@@ -92,6 +94,28 @@ describe('WorklistComponent', () => {
     flushInitialLoad();
     const text = (fixture.nativeElement as HTMLElement).textContent ?? '';
     expect(text).toContain('No times');
+  });
+
+  // A claim ingested from an 835 has no visit record at all. Rendering that as
+  // "No times" would send a biller chasing a clock-out that was never in scope.
+  it('distinguishes an absent visit record from an unverified one', () => {
+    flushInitialLoad({
+      items: [{ ...item, visitLinked: false, visitVerified: false }],
+      total: 1,
+      limit: 25,
+      offset: 0,
+    });
+
+    const text = (fixture.nativeElement as HTMLElement).textContent ?? '';
+    expect(text).toContain('Not linked');
+    expect(text).not.toContain('No times');
+  });
+
+  // Billers recognise their own claim control number, not our internal id.
+  it('shows the agency claim number when there is one', () => {
+    flushInitialLoad();
+    const text = (fixture.nativeElement as HTMLElement).textContent ?? '';
+    expect(text).toContain('AGY-0001');
   });
 
   it('defaults to a page size of 25', () => {

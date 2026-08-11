@@ -99,7 +99,7 @@ import { DenialCategory, Page, WorklistItem, WorklistQuery } from '../core/model
                   <tr>
                     <td>
                       {{ item.patientName }}
-                      <div class="muted small">{{ item.claimFhirId }}</div>
+                      <div class="muted small">{{ item.submitterId || item.claimFhirId }}</div>
                     </td>
                     <td>{{ item.payerName }}</td>
                     <td>{{ item.serviceDate ? (item.serviceDate | date: 'mediumDate') : '—' }}</td>
@@ -115,7 +115,11 @@ import { DenialCategory, Page, WorklistItem, WorklistQuery } from '../core/model
                       }
                     </td>
                     <td>
-                      @if (item.visitVerified) {
+                      @if (!item.visitLinked) {
+                        <span class="badge" title="This claim came from a remittance file, which carries no visit record">
+                          Not linked
+                        </span>
+                      } @else if (item.visitVerified) {
                         <span class="badge badge--ok">Verified</span>
                       } @else {
                         <span class="badge badge--warn" title="No clock-in/clock-out pair on the underlying visit">

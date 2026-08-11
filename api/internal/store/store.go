@@ -116,34 +116,11 @@ func (s *Store) Migrate(ctx context.Context) error {
 }
 
 // Batch is a set of resources to persist in one transaction.
-type Batch struct {
-	Patients       []model.Patient
-	Practitioners  []model.Practitioner
-	Payers         []model.Payer
-	Coverages      []model.Coverage
-	Visits         []model.Visit
-	Claims         []model.Claim
-	ClaimResponses []model.ClaimResponse
-}
-
-// Len reports the total number of resources in the batch.
-func (b Batch) Len() int {
-	return len(b.Patients) + len(b.Practitioners) + len(b.Payers) +
-		len(b.Coverages) + len(b.Visits) + len(b.Claims) + len(b.ClaimResponses)
-}
-
-// Counts returns per-resource-type counts for reporting.
-func (b Batch) Counts() map[string]int {
-	return map[string]int{
-		"Patient":       len(b.Patients),
-		"Practitioner":  len(b.Practitioners),
-		"Organization":  len(b.Payers),
-		"Coverage":      len(b.Coverages),
-		"Visit":         len(b.Visits),
-		"Claim":         len(b.Claims),
-		"ClaimResponse": len(b.ClaimResponses),
-	}
-}
+//
+// It is an alias for model.Batch rather than its own type: both the FHIR
+// transform and the 835 transform produce one, and neither should have to
+// import the storage layer to describe what it produced.
+type Batch = model.Batch
 
 // SaveBatch upserts an entire batch in one transaction, then resolves
 // cross-resource foreign keys and refreshes denial metadata. It returns the
@@ -326,8 +303,8 @@ func upsertClaim(ctx context.Context, tx execer, c model.Claim) error {
 	_, err := tx.ExecContext(ctx, `
 		INSERT INTO claims (fhir_id, patient_fhir_id, coverage_fhir_id, visit_fhir_id,
 		                    status, use_code, billed_start, billed_end,
-		                    total_amount, currency, created_at_fhir)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+		                    total_amount, currency, created_at_fhir, source, submitter_id, payer_fhir_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
 		ON CONFLICT (fhir_id) DO UPDATE SET
 			patient_fhir_id = EXCLUDED.patient_fhir_id,
 			coverage_fhir_id = EXCLUDED.coverage_fhir_id,
@@ -335,13 +312,26 @@ func upsertClaim(ctx context.Context, tx execer, c model.Claim) error {
 			status = EXCLUDED.status, use_code = EXCLUDED.use_code,
 			billed_start = EXCLUDED.billed_start, billed_end = EXCLUDED.billed_end,
 			total_amount = EXCLUDED.total_amount, currency = EXCLUDED.currency,
-			created_at_fhir = EXCLUDED.created_at_fhir, updated_at = now()`,
+			created_at_fhir = EXCLUDED.created_at_fhir,
+			source = EXCLUDED.source, submitter_id = EXCLUDED.submitter_id,
+			payer_fhir_id = EXCLUDED.payer_fhir_id,
+			updated_at = now()`,
 		c.FHIRID, c.PatientFHIR, c.CoverageFHIR, c.VisitFHIR, c.Status, c.Use,
-		c.BilledStart, c.BilledEnd, c.TotalAmount, c.Currency, c.CreatedAtFHIR)
+		c.BilledStart, c.BilledEnd, c.TotalAmount, c.Currency, c.CreatedAtFHIR,
+		defaultSource(c.Source), c.SubmitterID, c.PayerFHIR)
 	if err != nil {
 		return fmt.Errorf("store: upsert claim %s: %w", c.FHIRID, err)
 	}
 	return nil
+}
+
+// defaultSource keeps the column non-null for callers built before the 835
+// path existed, which all produce FHIR-sourced claims.
+func defaultSource(s string) string {
+	if s == "" {
+		return "fhir"
+	}
+	return s
 }
 
 func upsertClaimResponse(ctx context.Context, tx execer, r model.ClaimResponse) error {
@@ -404,6 +394,8 @@ func resolveReferences(ctx context.Context, tx execer) error {
 		 WHERE cov.fhir_id = c.coverage_fhir_id AND c.coverage_id IS DISTINCT FROM cov.id`,
 		`UPDATE claims c SET visit_id = v.id FROM visits v
 		 WHERE v.fhir_id = c.visit_fhir_id AND c.visit_id IS DISTINCT FROM v.id`,
+		`UPDATE claims c SET payer_id = y.id FROM payers y
+		 WHERE y.fhir_id = c.payer_fhir_id AND c.payer_id IS DISTINCT FROM y.id`,
 		`UPDATE claim_responses r SET claim_id = c.id FROM claims c
 		 WHERE c.fhir_id = r.claim_fhir_id AND r.claim_id IS DISTINCT FROM c.id`,
 	}

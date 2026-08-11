@@ -82,7 +82,7 @@ func (s *Store) Worklist(ctx context.Context, f WorklistFilter) (WorklistPage, e
 	if f.Search != "" {
 		p := arg("%" + f.Search + "%")
 		where = append(where, `(p.family_name ILIKE `+p+` OR p.given_name ILIKE `+p+
-			` OR d.claim_fhir_id ILIKE `+p+`)`)
+			` OR d.claim_fhir_id ILIKE `+p+` OR d.submitter_id ILIKE `+p+`)`)
 	}
 	if f.MinAmount > 0 {
 		where = append(where, `d.denied_amount >= `+arg(f.MinAmount))
@@ -97,7 +97,7 @@ func (s *Store) Worklist(ctx context.Context, f WorklistFilter) (WorklistPage, e
 		FROM denied_claims d
 		LEFT JOIN patients  p   ON p.id   = d.patient_id
 		LEFT JOIN coverages cov ON cov.id = d.coverage_id
-		LEFT JOIN payers    pay ON pay.id = cov.payer_id
+		LEFT JOIN payers    pay ON pay.id = COALESCE(d.claim_payer_id, cov.payer_id)
 		LEFT JOIN visits    v   ON v.id   = d.visit_id
 		` + clause
 
@@ -114,6 +114,7 @@ func (s *Store) Worklist(ctx context.Context, f WorklistFilter) (WorklistPage, e
 		       d.billed_start, d.total_amount, d.payment_amount, d.denied_amount, d.currency,
 		       d.outcome, d.disposition, d.adjudicated_at,
 		       COALESCE(v.fhir_id, ''), COALESCE(v.times_verified, FALSE), v.duration_minutes,
+		       (d.visit_id IS NOT NULL), COALESCE(d.claim_source, 'fhir'), COALESCE(d.submitter_id, ''),
 		       d.claim_response_id
 		` + base + `
 		ORDER BY d.denied_amount DESC, d.claim_id DESC
@@ -141,7 +142,8 @@ func (s *Store) Worklist(ctx context.Context, f WorklistFilter) (WorklistPage, e
 		if err := rows.Scan(&it.ClaimID, &it.ClaimFHIRID, &given, &fam, &it.PatientFHIRID,
 			&it.PayerName, &billedStart, &it.BilledAmount, &it.PaidAmount, &it.DeniedAmount,
 			&it.Currency, &it.Outcome, &it.Disposition, &adjudicated,
-			&it.VisitFHIRID, &it.VisitVerified, &duration, &responseID); err != nil {
+			&it.VisitFHIRID, &it.VisitVerified, &duration,
+			&it.VisitLinked, &it.ClaimSource, &it.SubmitterID, &responseID); err != nil {
 			return WorklistPage{}, fmt.Errorf("store: worklist scan: %w", err)
 		}
 		it.PatientName = model.Patient{GivenName: given, FamilyName: fam, FHIRID: it.PatientFHIRID}.DisplayName()

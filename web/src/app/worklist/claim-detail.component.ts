@@ -58,16 +58,22 @@ import { WorklistItem } from '../core/models';
           <div class="card">
             <div class="tile__label">Underlying visit</div>
             <div class="tile__value" style="font-size:1.05rem">
-              @if (c.visitVerified) {
+              @if (!c.visitLinked) {
+                <span class="badge">Not linked</span>
+              } @else if (c.visitVerified) {
                 <span class="badge badge--ok">Times verified</span>
               } @else {
                 <span class="badge badge--warn">No clock-out</span>
               }
             </div>
             <div class="tile__note">
-              {{ c.visitFhirId || 'No linked visit' }}
-              @if (c.visitDurationMinutes != null) {
-                · {{ c.visitDurationMinutes }} min
+              @if (!c.visitLinked) {
+                No visit record. A remittance file does not contain one.
+              } @else {
+                {{ c.visitFhirId }}
+                @if (c.visitDurationMinutes != null) {
+                  · {{ c.visitDurationMinutes }} min
+                }
               }
             </div>
           </div>

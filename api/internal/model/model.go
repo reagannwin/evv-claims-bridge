@@ -100,13 +100,26 @@ func (v Visit) HasVerifiedTimes() bool {
 
 // Claim is a submitted request for payment.
 type Claim struct {
-	ID            int64      `json:"id"`
-	FHIRID        string     `json:"fhirId"`
-	PatientFHIR   string     `json:"-"`
-	CoverageFHIR  string     `json:"-"`
-	VisitFHIR     string     `json:"-"`
-	Status        string     `json:"status"`
-	Use           string     `json:"use,omitempty"`
+	ID           int64  `json:"id"`
+	FHIRID       string `json:"fhirId"`
+	PatientFHIR  string `json:"-"`
+	CoverageFHIR string `json:"-"`
+	VisitFHIR    string `json:"-"`
+	// PayerFHIR names the payer directly. FHIR claims leave it empty and reach
+	// the payer through Coverage; an 835 names the payer but carries no
+	// coverage record to route through, so without this the worklist would
+	// show "Unknown payer" on every remittance-sourced row.
+	PayerFHIR string `json:"-"`
+	Status    string `json:"status"`
+	Use       string `json:"use,omitempty"`
+	// Source records which upstream produced this claim: "fhir" or "835".
+	// It matters downstream because the two carry different information --
+	// an 835 has no visit record at all, so an unlinked visit on an
+	// 835-sourced claim means "not available", not "not verified".
+	Source string `json:"source,omitempty"`
+	// SubmitterID is the agency's own claim control number (CLP01 on an 835).
+	// It is what a biller searches by and what a payer's phone rep asks for.
+	SubmitterID   string     `json:"submitterId,omitempty"`
 	BilledStart   *time.Time `json:"billedStart,omitempty"`
 	BilledEnd     *time.Time `json:"billedEnd,omitempty"`
 	TotalAmount   float64    `json:"totalAmount"`
@@ -136,25 +149,60 @@ type Adjustment struct {
 	Reason   string  `json:"reason,omitempty"`
 }
 
+// Batch is a set of resources to persist together, whatever produced them.
+type Batch struct {
+	Patients       []Patient
+	Practitioners  []Practitioner
+	Payers         []Payer
+	Coverages      []Coverage
+	Visits         []Visit
+	Claims         []Claim
+	ClaimResponses []ClaimResponse
+}
+
+// Len reports the total number of resources in the batch.
+func (b Batch) Len() int {
+	return len(b.Patients) + len(b.Practitioners) + len(b.Payers) +
+		len(b.Coverages) + len(b.Visits) + len(b.Claims) + len(b.ClaimResponses)
+}
+
+// Counts returns per-resource-type counts for reporting.
+func (b Batch) Counts() map[string]int {
+	return map[string]int{
+		"Patient":       len(b.Patients),
+		"Practitioner":  len(b.Practitioners),
+		"Organization":  len(b.Payers),
+		"Coverage":      len(b.Coverages),
+		"Visit":         len(b.Visits),
+		"Claim":         len(b.Claims),
+		"ClaimResponse": len(b.ClaimResponses),
+	}
+}
+
 // WorklistItem is a denied claim as a biller needs to see it: who, how much,
 // why, whose problem it is, and what to do next.
 type WorklistItem struct {
-	ClaimID          int64            `json:"claimId"`
-	ClaimFHIRID      string           `json:"claimFhirId"`
-	PatientName      string           `json:"patientName"`
-	PatientFHIRID    string           `json:"patientFhirId"`
-	PayerName        string           `json:"payerName"`
-	ServiceDate      *time.Time       `json:"serviceDate,omitempty"`
-	BilledAmount     float64          `json:"billedAmount"`
-	PaidAmount       float64          `json:"paidAmount"`
-	DeniedAmount     float64          `json:"deniedAmount"`
-	Currency         string           `json:"currency"`
-	Outcome          string           `json:"outcome"`
-	Disposition      string           `json:"disposition,omitempty"`
-	PrimaryCategory  string           `json:"primaryCategory"`
-	PrimaryOwner     string           `json:"primaryOwner"`
-	Recoverable      bool             `json:"recoverable"`
-	VisitVerified    bool             `json:"visitVerified"`
+	ClaimID         int64      `json:"claimId"`
+	ClaimFHIRID     string     `json:"claimFhirId"`
+	PatientName     string     `json:"patientName"`
+	PatientFHIRID   string     `json:"patientFhirId"`
+	PayerName       string     `json:"payerName"`
+	ServiceDate     *time.Time `json:"serviceDate,omitempty"`
+	BilledAmount    float64    `json:"billedAmount"`
+	PaidAmount      float64    `json:"paidAmount"`
+	DeniedAmount    float64    `json:"deniedAmount"`
+	Currency        string     `json:"currency"`
+	Outcome         string     `json:"outcome"`
+	Disposition     string     `json:"disposition,omitempty"`
+	PrimaryCategory string     `json:"primaryCategory"`
+	PrimaryOwner    string     `json:"primaryOwner"`
+	Recoverable     bool       `json:"recoverable"`
+	VisitVerified   bool       `json:"visitVerified"`
+	// VisitLinked reports whether a visit record exists at all. An 835 carries
+	// no visit data, so false here means "unknown", not "unverified".
+	VisitLinked      bool             `json:"visitLinked"`
+	ClaimSource      string           `json:"claimSource,omitempty"`
+	SubmitterID      string           `json:"submitterId,omitempty"`
 	VisitFHIRID      string           `json:"visitFhirId,omitempty"`
 	AdjudicatedAt    *time.Time       `json:"adjudicatedAt,omitempty"`
 	Reasons          []WorklistReason `json:"reasons"`

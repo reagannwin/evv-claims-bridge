@@ -4,6 +4,7 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,8 +17,10 @@ import (
 
 	"github.com/reagannguyen/evv-claims-bridge/api/internal/cache"
 	"github.com/reagannguyen/evv-claims-bridge/api/internal/denial"
+	"github.com/reagannguyen/evv-claims-bridge/api/internal/edi"
 	"github.com/reagannguyen/evv-claims-bridge/api/internal/ingest"
 	"github.com/reagannguyen/evv-claims-bridge/api/internal/model"
+	"github.com/reagannguyen/evv-claims-bridge/api/internal/remit"
 	"github.com/reagannguyen/evv-claims-bridge/api/internal/store"
 )
 
@@ -36,10 +39,16 @@ type Ingester interface {
 	Run(ctx context.Context, req ingest.Request) (model.IngestResult, error)
 }
 
+// Remitter ingests an X12 835 remittance file.
+type Remitter interface {
+	Ingest(ctx context.Context, label string, r io.Reader) (remit.Result, error)
+}
+
 // API bundles the handler dependencies.
 type API struct {
 	store    Reader
 	ingester Ingester
+	remitter Remitter
 	cache    *cache.Cache
 	log      *slog.Logger
 	version  string
@@ -51,6 +60,7 @@ type API struct {
 type Options struct {
 	Store       Reader
 	Ingester    Ingester
+	Remitter    Remitter
 	Cache       *cache.Cache
 	Logger      *slog.Logger
 	Version     string
@@ -75,6 +85,7 @@ func New(o Options) http.Handler {
 	a := &API{
 		store:        o.Store,
 		ingester:     o.Ingester,
+		remitter:     o.Remitter,
 		cache:        c,
 		log:          log,
 		version:      version,
@@ -91,6 +102,7 @@ func New(o Options) http.Handler {
 	mux.HandleFunc("GET /api/v1/denial-codes", a.handleDenialCodes)
 	mux.HandleFunc("GET /api/v1/ingest/runs", a.handleIngestRuns)
 	mux.HandleFunc("POST /api/v1/ingest", a.handleIngest)
+	mux.HandleFunc("POST /api/v1/remittances", a.handleRemittance)
 
 	return chain(mux,
 		withRequestID,
@@ -374,6 +386,100 @@ func (a *API) handleIngest(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// New data invalidates every derived read model.
+	a.cache.Invalidate(r.Context())
+	a.cache.Complete(r.Context(), idemKey, reqHash, http.StatusOK, result)
+	writeJSON(w, http.StatusOK, result)
+}
+
+// maxRemittanceBytes caps an uploaded 835. Real files for a mid-size agency are
+// well under a megabyte; this leaves generous headroom without letting a single
+// upload decide how much memory the process uses.
+const maxRemittanceBytes = 8 << 20
+
+// handleRemittance ingests an uploaded X12 835 remittance file.
+//
+// The body is the file itself rather than JSON or multipart: an 835 is already
+// a flat text format, and wrapping it in an envelope would only give callers a
+// second thing to get wrong. The optional ?label= names the file in the run
+// history so a biller can tell one upload from another.
+//
+// Idempotency works the same way as /ingest, keyed on a hash of the file. That
+// matters more here than it does for a FHIR pull: uploading the same remittance
+// twice is a normal human mistake, and without the guard it would look like the
+// agency was denied twice as much money as it actually was.
+func (a *API) handleRemittance(w http.ResponseWriter, r *http.Request) {
+	if a.remitter == nil {
+		writeError(w, r, http.StatusNotImplemented, "not_configured",
+			"Remittance ingest is not configured on this instance.")
+		return
+	}
+
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxRemittanceBytes+1))
+	if err != nil {
+		writeError(w, r, http.StatusBadRequest, "invalid_body", "Could not read the request body.")
+		return
+	}
+	if len(body) > maxRemittanceBytes {
+		writeError(w, r, http.StatusRequestEntityTooLarge, "file_too_large",
+			"The remittance file exceeds the maximum accepted size.")
+		return
+	}
+	if len(bytes.TrimSpace(body)) == 0 {
+		writeError(w, r, http.StatusBadRequest, "empty_body",
+			"Send the 835 file as the request body.")
+		return
+	}
+
+	label := strings.TrimSpace(r.URL.Query().Get("label"))
+	if len(label) > 120 {
+		label = label[:120]
+	}
+
+	idemKey := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	if len(idemKey) > 128 {
+		writeError(w, r, http.StatusBadRequest, "invalid_parameter",
+			"Idempotency-Key must be at most 128 characters")
+		return
+	}
+	reqHash := cache.HashRequest(body)
+
+	if idemKey != "" {
+		rec, err := a.cache.Begin(r.Context(), idemKey, reqHash)
+		switch {
+		case errors.Is(err, cache.ErrInFlight):
+			writeError(w, r, http.StatusConflict, "in_flight",
+				"A request with this Idempotency-Key is already running.")
+			return
+		case errors.Is(err, cache.ErrKeyReuse):
+			writeError(w, r, http.StatusUnprocessableEntity, "idempotency_key_reuse",
+				"This Idempotency-Key was already used with a different file.")
+			return
+		case err != nil:
+			a.serverError(w, r, "idempotency", err)
+			return
+		case rec != nil:
+			w.Header().Set("Idempotent-Replay", "true")
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			w.WriteHeader(rec.Status)
+			_, _ = w.Write(rec.Body)
+			return
+		}
+	}
+
+	result, err := a.remitter.Ingest(r.Context(), label, bytes.NewReader(body))
+	if err != nil {
+		a.cache.Release(r.Context(), idemKey)
+		// A malformed file is the caller's problem, not a server fault, and
+		// saying so saves a support round-trip.
+		if errors.Is(err, edi.ErrEmpty) || errors.Is(err, remit.ErrNoClaims) {
+			writeError(w, r, http.StatusUnprocessableEntity, "unreadable_remittance",
+				"The file parsed but contained no claim payments. Confirm it is an 835 and not an 837 or a report.")
+			return
+		}
+		a.serverError(w, r, "remittance", err)
+		return
+	}
+
 	a.cache.Invalidate(r.Context())
 	a.cache.Complete(r.Context(), idemKey, reqHash, http.StatusOK, result)
 	writeJSON(w, http.StatusOK, result)

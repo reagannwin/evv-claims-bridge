@@ -2,10 +2,10 @@
 
 A denial worklist for home- and community-based services (HCBS) claims.
 
-It ingests **HL7 FHIR R4** resources — patients, caregivers, coverage,
-encounters, appointments, claims and adjudications — normalizes them into
-PostgreSQL, maps payer adjustment codes to something a biller can act on, and
-surfaces the result as a worklist ordered by money.
+It reads what an agency actually gets paid on — **X12 835 remittance files**
+and **HL7 FHIR R4** resources — normalizes both into PostgreSQL, maps payer
+adjustment codes to something a biller can act on, and surfaces the result as a
+worklist ordered by money.
 
 **Go** backend · **Angular** front end · **PostgreSQL** · **Redis** · **Docker
 Compose** · **GitHub Actions**
@@ -128,6 +128,7 @@ Six short decision records in [`docs/adr/`](docs/adr):
 4. [Redis is an accelerator, not a dependency](docs/adr/0004-redis-is-an-accelerator-not-a-dependency.md) — losing it slows things down, never changes an answer
 5. [No ORM, no router](docs/adr/0005-no-orm-no-router-minimal-dependencies.md) — two direct dependencies total
 6. [Synthetic data only](docs/adr/0006-synthetic-data-only.md) — and the UI says so
+7. [Support X12 835 alongside FHIR](docs/adr/0007-support-x12-835-alongside-fhir.md) — because no payer sends FHIR today
 
 ---
 
@@ -144,6 +145,7 @@ Six short decision records in [`docs/adr/`](docs/adr):
 | `GET /api/v1/denial-codes` | The CARC catalogue and its categories |
 | `GET /api/v1/ingest/runs` | Recent ingest runs, for auditability |
 | `POST /api/v1/ingest` | Pull from the upstream FHIR server |
+| `POST /api/v1/remittances` | Upload an X12 835 remittance file |
 
 **Worklist filters:** `category`, `owner`, `recoverable`, `payer`, `q`,
 `minAmount`, `limit`, `offset`. They are all URL parameters and the Angular app
@@ -153,6 +155,63 @@ keeps them in the address bar, so a filtered view is a shareable link.
 # Authorization denials over $200, recoverable only
 curl 'localhost:8080/api/v1/worklist?category=AUTHORIZATION&minAmount=200&recoverable=true'
 ```
+
+## Remittance files (X12 835)
+
+An 835 is what a payer actually sends. There are three ways in.
+
+**Upload it:**
+
+```bash
+curl -X POST 'localhost:8080/api/v1/remittances?label=march.835' \
+     -H 'Idempotency-Key: march-upload-1' \
+     --data-binary @march.835
+```
+
+The body is the file itself — no JSON envelope, no multipart. The
+`Idempotency-Key` matters more here than on a FHIR pull: uploading the same
+remittance twice is an ordinary human mistake, and without the guard it would
+look like the agency was denied twice as much money as it was.
+
+**Or read it from a terminal, with no database at all:**
+
+```bash
+go run ./cmd/remit -file march.835
+```
+
+```
+Remittance 0001 from NORTH STAR HEALTH PLAN
+  paid $707.55 by ACH, trace EFT20260301A on 2026-03-01
+  4 claims
+
+4 claims need attention · $1605.00 not paid · $1412.55 recoverable
+
+CLAIM      PATIENT         CHARGED  PAID     DENIED   RECOVERABLE
+AGY-10003  NGUYEN, TRAN    $907.55  $0.00    $907.55  $907.55
+AGY-10001  ALVAREZ, MARIA  $480.00  $0.00    $480.00  $480.00
+...
+
+AGY-10001 — ALVAREZ, MARIA (Denied)
+  payer claim NSHP2026060001 · service 2026-02-04
+  16/N286    Claim/service lacks information or has submission/billing error(s)
+             $480.00 · Visit data · agency · recoverable
+             → Read the paired RARC for the specific missing element. On HCBS
+               claims this is most often visit verification data — check
+               clock-in/clock-out capture before resubmitting.
+```
+
+`-json` emits the same thing machine-readably; `-all` includes claims that paid
+in full; `-min` filters by denied amount.
+
+**Or use the parser directly** — `internal/edi` has no dependency on storage.
+
+### What an 835 cannot tell you
+
+A remittance carries no visit record. Claims from this path therefore show
+**"Not linked"** in the visit column, which is a different thing from **"No
+times"** — the latter means a visit exists and is missing a clock-out, and is
+actionable. Conflating them would send a biller chasing a clock-out that was
+never in scope. See [ADR 7](docs/adr/0007-support-x12-835-alongside-fhir.md).
 
 ### Idempotency
 
@@ -296,9 +355,12 @@ running at the wrong verbosity is worse than failing loudly.
 api/
   cmd/server/           the service
   cmd/fixtureserver/    deterministic synthetic FHIR R4 server
+  cmd/remit/            read an 835 and print the worklist; no database needed
   internal/
     config/             environment loading and validation
     denial/             CARC catalogue: category, owner, recoverable, next action
+    edi/                X12 835 parser and transform to domain
+    remit/              835 ingest: parse, transform, persist
     fhir/               R4 subset, search client, transform to domain
     model/              the relational domain
     store/              PostgreSQL, embedded migrations, the worklist queries

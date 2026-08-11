@@ -18,6 +18,7 @@ import (
 	"github.com/reagannguyen/evv-claims-bridge/api/internal/fhir"
 	"github.com/reagannguyen/evv-claims-bridge/api/internal/httpapi"
 	"github.com/reagannguyen/evv-claims-bridge/api/internal/ingest"
+	"github.com/reagannguyen/evv-claims-bridge/api/internal/remit"
 	"github.com/reagannguyen/evv-claims-bridge/api/internal/store"
 )
 
@@ -111,6 +112,7 @@ func run(migrateOnly bool) error {
 	handler := httpapi.New(httpapi.Options{
 		Store:       db,
 		Ingester:    ingest.New(fhirClient, db, log),
+		Remitter:    remit.New(db, log),
 		Cache:       c,
 		Logger:      log,
 		Version:     version,

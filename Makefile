@@ -82,5 +82,13 @@ ingest: ## Trigger an ingest against the running API
 	curl -sS -X POST http://localhost:8080/api/v1/ingest \
 		-H "Idempotency-Key: make-$$(date +%s)" -d '{}' | head -c 2000; echo
 
+.PHONY: remit
+remit: ## Read the sample 835 and print the worklist (no database needed)
+	cd api && go run ./cmd/remit -file internal/edi/testdata/sample.835
+
+.PHONY: fixtures
+fixtures: ## Regenerate the 835 test fixtures
+	cd api/internal/edi/testdata && python3 gen.py
+
 .PHONY: check
 check: fmt-check vet test-integration web-test ## Everything CI runs

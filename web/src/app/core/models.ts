@@ -51,6 +51,17 @@ export interface WorklistItem {
   recoverable: boolean;
   /** False when the underlying visit has no clock-in/clock-out pair. */
   visitVerified: boolean;
+  /**
+   * Whether a visit record exists at all. A claim ingested from an 835
+   * remittance has none, so `visitVerified: false` there means "the file never
+   * said", not "the caregiver did not clock out". Telling a biller to chase a
+   * clock-out that was never in scope wastes their morning.
+   */
+  visitLinked: boolean;
+  /** Which upstream produced the claim: 'fhir' or '835'. */
+  claimSource?: string;
+  /** The agency's own claim control number, which is what billers search by. */
+  submitterId?: string;
   visitFhirId?: string;
   adjudicatedAt?: string;
   reasons: WorklistReason[];

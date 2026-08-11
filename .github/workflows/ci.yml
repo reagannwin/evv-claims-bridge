@@ -181,6 +181,7 @@ jobs:
         run: |
           go build -o /tmp/server ./cmd/server
           go build -o /tmp/fixtureserver ./cmd/fixtureserver
+          go build -o /tmp/remit ./cmd/remit
 
       - name: Start fixture FHIR server and API
         env:
@@ -255,6 +256,67 @@ jobs:
           test "$(curl -sS -o /dev/null -w '%{http_code}' http://localhost:8080/api/v1/nope)" = "404"
           curl -sS http://localhost:8080/api/v1/nope | grep -q '"error":"not_found"'
           test "$(curl -sS -o /dev/null -w '%{http_code}' 'http://localhost:8080/api/v1/worklist?category=NONSENSE')" = "400"
+
+      # The 835 path shares the model, the catalogue and the worklist with the
+      # FHIR path but nothing else. Exercising only one of them would leave the
+      # other's transform unverified end to end.
+      - name: Upload a remittance and assert it reaches the worklist
+        run: |
+          set -euo pipefail
+          curl -fsS -X POST 'http://localhost:8080/api/v1/remittances?label=ci.835' \
+            -H 'Idempotency-Key: ci-remit-1' \
+            --data-binary @api/internal/edi/testdata/sample.835 > /tmp/remit.json
+          python3 - <<'PY'
+          import json, urllib.request
+
+          up = json.load(open('/tmp/remit.json'))
+          assert up['claims'] == 4, up
+          assert up['deniedClaims'] == 4, up
+          assert up['paymentTotal'] == 707.55, up
+          assert up['counts']['Visit'] == 0, up   # an 835 carries no visit record
+
+          wl = json.load(urllib.request.urlopen(
+              'http://localhost:8080/api/v1/worklist?q=AGY-10003'))
+          assert wl['total'] == 1, wl
+          item = wl['items'][0]
+          assert item['claimSource'] == '835', item
+          assert item['submitterId'] == 'AGY-10003', item
+          # No visit record exists, which is different from one that failed
+          # verification. The UI renders these differently and must be able to.
+          assert item['visitLinked'] is False, item
+          # The payer is named directly on the claim; an 835 has no Coverage to
+          # route through, and "Unknown payer" would be a regression.
+          assert item['payerName'] == 'NORTH STAR HEALTH PLAN', item
+          # One denial reported at claim and service level must not double.
+          reasons = {r['carcCode']: r['amount'] for r in item['reasons']}
+          assert reasons.get('197') == 907.55, reasons
+          print('835 smoke OK:', up['claims'], 'claims,', item['payerName'])
+          PY
+
+      - name: Assert the remittance upload is idempotent
+        run: |
+          set -euo pipefail
+          code=$(curl -sS -o /dev/null -w '%{http_code}' -D /tmp/remit.headers \
+            -X POST 'http://localhost:8080/api/v1/remittances' \
+            -H 'Idempotency-Key: ci-remit-1' \
+            --data-binary @api/internal/edi/testdata/sample.835)
+          test "$code" = "200"
+          grep -qi 'Idempotent-Replay: true' /tmp/remit.headers
+
+      - name: Assert the CLI reads the same file without a database
+        run: |
+          set -euo pipefail
+          /tmp/remit -file api/internal/edi/testdata/sample.835 -json > /tmp/cli.json
+          python3 - <<'PY'
+          import json
+          rows = json.load(open('/tmp/cli.json'))
+          assert len(rows) == 4, rows
+          top = rows[0]
+          assert top['claim'] == 'AGY-10003', top
+          assert top['recoverable'] == 907.55, top
+          assert all(r['action'] for row in rows for r in row['reasons']), rows
+          print('remit CLI OK:', len(rows), 'claims')
+          PY
 
       # Without this, a failed assertion above tells you the number was wrong
       # but not why. With it, the server and upstream logs are right there in

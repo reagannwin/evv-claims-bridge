@@ -121,17 +121,53 @@ func seed(t *testing.T, s *Store) {
 func TestMigrateIsIdempotent(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()
-	for i := 0; i < 3; i++ {
-		if err := s.Migrate(ctx); err != nil {
-			t.Fatalf("migrate run %d: %v", i+1, err)
-		}
-	}
-	var n int
-	if err := s.DB().QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(&n); err != nil {
+
+	// The count is read after the first run rather than hardcoded: this test is
+	// about re-running migrations being safe, not about how many exist today.
+	var want int
+	if err := s.DB().QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(&want); err != nil {
 		t.Fatal(err)
 	}
-	if n != 1 {
-		t.Errorf("schema_migrations has %d rows after 4 runs, want 1", n)
+	if want == 0 {
+		t.Fatal("no migrations were recorded on the first run")
+	}
+
+	for i := 0; i < 3; i++ {
+		if err := s.Migrate(ctx); err != nil {
+			t.Fatalf("migrate run %d: %v", i+2, err)
+		}
+	}
+
+	var got int
+	if err := s.DB().QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if got != want {
+		t.Errorf("schema_migrations has %d rows after 4 runs, want %d", got, want)
+	}
+}
+
+// Re-running a migration that replaces a view is the case that actually broke:
+// CREATE OR REPLACE VIEW can only append columns, so a change that inserts one
+// in the middle fails on the second run against an existing database.
+func TestMigrateAppliesCleanlyOverAnExistingSchema(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+
+	seed(t, s)
+	if err := s.Migrate(ctx); err != nil {
+		t.Fatalf("re-migrate over populated schema: %v", err)
+	}
+
+	var source, submitter string
+	err := s.DB().QueryRow(
+		`SELECT claim_source, COALESCE(submitter_id, '') FROM denied_claims LIMIT 1`,
+	).Scan(&source, &submitter)
+	if err != nil {
+		t.Fatalf("the view is missing its provenance columns: %v", err)
+	}
+	if source == "" {
+		t.Error("claim_source should default to fhir, not empty")
 	}
 }
 
