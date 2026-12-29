@@ -11,6 +11,7 @@ import { WorklistItem } from '../core/models';
  */
 @Component({
   selector: 'app-claim-detail',
+  standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [CommonModule, RouterLink],
   template: `

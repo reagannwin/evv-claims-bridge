@@ -14,6 +14,7 @@ import { Page, Visit } from '../core/models';
  */
 @Component({
   selector: 'app-visits',
+  standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [CommonModule, FormsModule],
   template: `
