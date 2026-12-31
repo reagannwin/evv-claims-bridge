@@ -15,7 +15,6 @@ import { DenialCategory, Page, WorklistItem, WorklistQuery } from '../core/model
  */
 @Component({
   selector: 'app-worklist',
-  standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [CommonModule, FormsModule, RouterLink],
   template: `
